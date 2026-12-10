@@ -40,7 +40,7 @@ public sealed partial class MainWindow
     {
         _libraryScanned = false;
         _search = TextInput("Search", "LibrarySearch", "", 280);
-        _search.TextChanged += (_, _) => FilterLibrary();
+        _search.TextChanged += (_, _) => FilterLibraryAfterTyping();
         _libraryList = new ListView { MaxHeight = 320, SelectionMode = ListViewSelectionMode.Single };
         Identify(_libraryList, "LibraryProjects", Text.Get("LibraryProjects"));
         _libraryStatus = Note("LibraryLoading");
@@ -65,9 +65,11 @@ public sealed partial class MainWindow
             await HoldPreparationAsync();
             // Notes typed or on their way belong to the project, so they are in the saved copy.
             if (!await FlushStageNotesAsync()) return;
+            // So does every other edit that was asked for: the copy is taken once they have all landed.
+            var snapshot = await SnapshotAfterEditsAsync(write.Token);
             // No question or dialog follows, so a close that was refused meanwhile does not void the person's command: it is written.
             // The write is told which file it is as soon as the library has named it.
-            await _workspace.SaveLibraryAsync(LocalWorkspace.Clone(_document), write.Token, write.BeginWriting);
+            await _workspace.SaveLibraryAsync(snapshot, write.Token, write.BeginWriting);
             // The write has ended here: the notice and the refreshed list that follow are not part of it, so that a close does not wait for them.
             write.End();
             // A write that did not stop within the limit of a close ends after the window has gone: nobody is left to tell or to refresh.
@@ -167,6 +169,30 @@ public sealed partial class MainWindow
             Notice.Message = string.Join(Environment.NewLine + Environment.NewLine, warnings);
             Notice.IsOpen = true;
         }
+    }
+
+    /// <summary>From this many projects on, typing in Search waits for a pause before the list is built again.</summary>
+    private const int LibraryTypingDelayFrom = 50;
+
+    private int _libraryFilterTicket;
+
+    /// <summary>
+    /// A short list follows every key at once. A long one is built row by row, so it is built again only when the typing pauses; the
+    /// last key is the one that counts.
+    /// </summary>
+    private void FilterLibraryAfterTyping()
+    {
+        var ticket = ++_libraryFilterTicket;
+        if (_library.Count < LibraryTypingDelayFrom)
+        {
+            FilterLibrary();
+            return;
+        }
+        _ = GuardAsync(async () =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            if (ticket == _libraryFilterTicket && !_isClosed) FilterLibrary();
+        });
     }
 
     private void FilterLibrary()
@@ -274,16 +300,22 @@ public sealed partial class MainWindow
     {
         using var write = _fileWrites.Begin();
         await HoldPreparationAsync();
-        // The notes being typed belong to the project, so they are in the file. A close that was refused while they were being saved: the person
-        // was closing the window, so the dialog is not opened now, and an error of this preparation is only logged (a notes save that failed has
-        // shown its own error).
-        var (wanted, notesSaved) = await write.PrepareAsync(FlushStageNotesAsync);
+        // The notes being typed belong to the project, so they are in the file, and so does every other edit that was asked for (they land
+        // before the dialog, which suggests the name the project has now). A close that was refused while they were being saved: the person
+        // was closing the window, so the dialog is not opened now, and an error of this preparation is only logged (a notes save that failed
+        // has shown its own error).
+        var (wanted, notesSaved) = await write.PrepareAsync(async () =>
+        {
+            var saved = await FlushStageNotesAsync();
+            await SettleEditsAsync(write.Token);
+            return saved;
+        });
         if (!wanted || !notesSaved) return;
         var path = await PickSavePathAsync(".pulse", Text.Get("Save"));
         if (path is null) return;
         write.Token.ThrowIfCancellationRequested();
         write.BeginWriting(path);
-        await DocumentStore.SaveAsync(path, LocalWorkspace.Clone(_document), write.Token);
+        await DocumentStore.SaveAsync(path, await SnapshotAfterEditsAsync(write.Token), write.Token);
         ShowSavedNotice(write);
     }
 
@@ -372,10 +404,11 @@ public sealed partial class MainWindow
     /// </summary>
     private async Task ExportAsync(bool midi)
     {
-        var snapshot = LocalWorkspace.Clone(_document);
-        // One length for the preflight and the export: it is the length the box shows, applied the moment it was committed.
-        var bars = _preferences.ExportBars;
         using var write = _fileWrites.Begin();
+        // The project as it is once every edit that was asked for has landed, and the length the box shows now (it applies the moment it
+        // was committed): one project and one length for the preflight and the export.
+        var snapshot = await SnapshotAfterEditsAsync(write.Token);
+        var bars = _preferences.ExportBars;
         await HoldPreparationAsync();
         if (midi)
         {
@@ -397,7 +430,12 @@ public sealed partial class MainWindow
         var path = await PickSavePathAsync(midi ? ".mid" : ".wav", Text.Get(midi ? "ExportMidi" : "ExportWave"));
         if (path is null) return;
         write.Token.ThrowIfCancellationRequested();
-        // The dialog was the last thing to ask: the person has chosen the file, so from here a refused close leaves the export alone (a WAV
+        // The dialog asked about the WAV only; the manifest that is written beside it is asked about here. A close that was refused
+        // meanwhile means the person was closing the window, so nothing is asked now.
+        if (!midi && WaveExport.ReplacesManifestUnasked(path) &&
+            (!write.StillWanted || !await ConfirmAsync(Text.Format("WaveManifestExists", Path.GetFileName(WaveExport.ManifestPath(path))), "ReplaceFile")))
+            return;
+        // The last thing to ask is answered: the person has chosen the file, so from here a refused close leaves the export alone (a WAV
         // is compiled after this point, a MIDI file is written at once).
         write.BeginWriting(path);
         try
@@ -436,6 +474,9 @@ public sealed partial class MainWindow
         object? left = null;
         try
         {
+            // First, so that the focus recorded below is the one this leaves (a field that was still being edited is committed here).
+            var snapshot = await SnapshotAfterEditsAsync(write.Token);
+            var bars = _preferences.ExportBars;
             if (command is not null)
             {
                 hadFocus = ReferenceEquals(FocusedElement(), command);
@@ -444,8 +485,6 @@ public sealed partial class MainWindow
             }
             RefreshStemsButton();
             left = FocusedElement();
-            var snapshot = LocalWorkspace.Clone(_document);
-            var bars = _preferences.ExportBars;
             var names = snapshot.Lanes.Select(lane => lane.Name).ToArray();
             await HoldPreparationAsync();
             var (wanted, prepared) = await write.PrepareAsync(() => Task.Run(() =>

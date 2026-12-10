@@ -159,6 +159,9 @@ public sealed class RenderPlan
     internal MusicalOnset[] MusicalOnsets { get; }
     internal ResolvedSection[] Sections { get; }
     internal int TailFrames { get; }
+    private readonly long[] _sectionEndFrames;
+    // Bars completed before each section (the count-in is not a bar of the piece), so a lookup needs no walk over the sections.
+    private readonly int[] _barsBefore;
     internal RenderPlan(int rate, long total, ScheduledOnset[] onsets, TempoSegment[] tempos,
         (long, long)[] silence, TargetOnset[] targets, long countIn, float gain,
         MusicalOnset[] musical, ResolvedSection[] sections, double beatUnit, int seed, string probabilityAlgorithm, int laneCount)
@@ -171,6 +174,13 @@ public sealed class RenderPlan
         MusicalOnsets = musical; Sections = sections;
         SectionBoundaries = Array.AsReadOnly(sections.Select(s => new SectionBoundary(s.Name, s.StepIndex, s.RepeatIndex,
             s.FrameAt(0, rate), s.FrameAt(s.Length, rate), s.Start, s.Length, s.Bars, s.Numerator, s.Denominator, s.Ramp)).ToArray());
+        _sectionEndFrames = new long[sections.Length];
+        _barsBefore = new int[sections.Length];
+        for (int i = 0; i < sections.Length; i++)
+        {
+            _sectionEndFrames[i] = SectionBoundaries[i].EndFrame;
+            if (i > 0) _barsBefore[i] = _barsBefore[i - 1] + (sections[i - 1].CountIn ? 0 : sections[i - 1].Bars);
+        }
         (Voices, TailFrames) = ClickCache.Prepare(onsets, rate);
     }
     /// <summary>Maps a canonical quarter coordinate (negative during count-in) to an absolute frame.</summary>
@@ -185,12 +195,14 @@ public sealed class RenderPlan
     public PlaybackPosition PositionAtFrame(long frame)
     {
         if (frame < 0 || frame > TotalFrames) throw new ArgumentOutOfRangeException(nameof(frame));
-        int index = 0, completedBars = 0;
-        while (index < Sections.Length - 1 && frame >= SectionBoundaries[index].EndFrame)
+        // The section that holds the frame is the first one that ends after it; the last one also holds the end of the plan.
+        int index = 0, last = Sections.Length - 1;
+        while (index < last)
         {
-            if (!Sections[index].CountIn) completedBars += Sections[index].Bars;
-            index++;
+            int middle = index + (last - index) / 2;
+            if (frame >= _sectionEndFrames[middle]) index = middle + 1; else last = middle;
         }
+        int completedBars = _barsBefore[index];
         var section = Sections[index];
         double local = section.QuarterAtSeconds(Math.Clamp((double)frame / SampleRate - section.StartSeconds, 0, section.DurationSeconds));
         if (frame == TotalFrames) local = section.Length.ToDouble();

@@ -830,10 +830,25 @@ public sealed partial class MainWindow
             if (gesture.Changed()) await CommitGestureAsync();
         };
         // The slider's own parts handle pointer and key events, so these are heard even when they are marked handled.
+        WireGesture(slider, gesture, CommitGestureAsync);
+
+        var field = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        field.Children.Add(caption);
+        field.Children.Add(host);
+        return field;
+    }
+
+    /// <summary>
+    /// Tells <paramref name="gesture"/> when a drag or a held arrow key on <paramref name="slider"/> starts and ends, and calls
+    /// <paramref name="commitAsync"/> when it ends with a change (or the focus leaves). The slider's own parts handle pointer and key
+    /// events, so these are heard even when they are marked handled.
+    /// </summary>
+    private static void WireGesture(Slider slider, GestureCommit gesture, Func<Task> commitAsync)
+    {
         slider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => gesture.PointerDown()), true);
         var released = new Microsoft.UI.Xaml.Input.PointerEventHandler(async (_, _) =>
         {
-            if (gesture.PointerUp()) await CommitGestureAsync();
+            if (gesture.PointerUp()) await commitAsync();
         });
         slider.AddHandler(UIElement.PointerReleasedEvent, released, true);
         slider.AddHandler(UIElement.PointerCaptureLostEvent, released, true);
@@ -847,18 +862,13 @@ public sealed partial class MainWindow
         }), true);
         slider.AddHandler(UIElement.KeyUpEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler(async (_, args) =>
         {
-            if (StepsValue(args.Key) && gesture.KeyUp()) await CommitGestureAsync();
+            if (StepsValue(args.Key) && gesture.KeyUp()) await commitAsync();
         }), true);
         // A key still held when the focus leaves never reports its release here.
         slider.LostFocus += async (_, _) =>
         {
-            if (gesture.KeyUp()) await CommitGestureAsync();
+            if (gesture.KeyUp()) await commitAsync();
         };
-
-        var field = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
-        field.Children.Add(caption);
-        field.Children.Add(host);
-        return field;
     }
 
     private static WrapPanel Wrapped(double horizontal, double vertical, UIElement[] children)
