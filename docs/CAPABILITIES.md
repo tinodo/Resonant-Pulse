@@ -217,7 +217,7 @@ lock, before the new project is validated, and it goes on until the copy is save
 writes the file (`DocumentStore`, `WaveExporter`, `MidiExporter`, `WaveStemExporter`, `TimingCsvExporter` and `LocalWorkspace.SaveLibraryAsync`).
 The copy of the project that Save, Save to library, Export WAV, Export MIDI and Export separate tracks write is taken only after the field that still has the
 focus is committed, the tempo being stepped has arrived and every queued edit is applied (`SettledSnapshot`, `src/ResonantPulse.App/SettledSnapshot.cs`), so a
-value typed a moment before the command is in the file (the focus then goes straight back to the field, so typing goes on where it was); the unit tests hold the order of those steps and the cancellation, not the wiring in the window.
+value typed a moment before the command is in the file (the focus then goes straight back to the field, so typing goes on where it was; Ctrl+S inside the Project panel also saves the name typed there, as that panel's own Save does); the unit tests hold the order of those steps and the cancellation, not the wiring in the window.
 The recovery copy and the settings are not part of it: closing saves them by its own flush. When the window closes, every write that is going is
 cancelled and waited for, at most 4 seconds, after the wait for the save; a write that begins while the close waits (a replacement that was queued
 behind an edit) is cancelled as it begins and waited for too; a cancelled write removes its

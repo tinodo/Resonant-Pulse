@@ -306,6 +306,8 @@ public sealed partial class MainWindow
         // has shown its own error).
         var (wanted, notesSaved) = await write.PrepareAsync(async () =>
         {
+            // Ctrl+S inside the Project panel saves what its name field shows, as the panel's own Save does.
+            if (_applyProjectNameDraft is { } applyName) await applyName();
             var saved = await FlushStageNotesAsync();
             await SettleEditsAsync(write.Token);
             return saved;
@@ -439,7 +441,7 @@ public sealed partial class MainWindow
             if (!write.StillWanted ||
                 !await ConfirmAsync(Text.Format("WaveManifestExists", Path.GetFileName(WaveExport.ManifestPath(path))), "ReplaceFile"))
             {
-                WaveExport.RemovePlaceholder(path, dialogOpenedUtc);
+                RemovePlaceholderLogged(path, dialogOpenedUtc);
                 return;
             }
         }
@@ -460,6 +462,19 @@ public sealed partial class MainWindow
             ShowSavedNotice(write);
         }
         finally { if (!IsWindowGoing) RefreshSnapshot(); }
+    }
+
+    /// <summary>
+    /// Removes the empty file that the save dialog made when the export does not go on. The person declined, so a file that cannot be
+    /// removed is not worth an error on the page; the cause is kept in the log.
+    /// </summary>
+    private static void RemovePlaceholderLogged(string path, DateTime dialogOpenedUtc)
+    {
+        try { WaveExport.RemovePlaceholder(path, dialogOpenedUtc); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Diagnostics.Write($"The empty file that the save dialog made could not be removed: {path}", error);
+        }
     }
 
     /// <summary>

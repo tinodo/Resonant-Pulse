@@ -530,6 +530,12 @@ public sealed partial class MainWindow
             PracticeFormat.Count(beats, off, Text.Culture), PracticeFormat.Count(bars, off, Text.Culture));
     }
 
+    /// <summary>
+    /// Applies the name that is typed in the Project panel when that field has the keyboard focus, as the panel's own Save does before it
+    /// saves; set while the panel exists. Ctrl+S reaches the save from inside the panel too, and must save what the field shows.
+    /// </summary>
+    private Func<Task>? _applyProjectNameDraft;
+
     private OptionPanel BuildProjectPanel()
     {
         var name = TextInput("Name", "DocumentName", _document.Name, 360);
@@ -540,6 +546,7 @@ public sealed partial class MainWindow
             var newName = name.Text;
             if (newName != _document.Name) await CommitAsync(doc => doc.Name = newName, false);
         }
+        _applyProjectNameDraft = () => ReferenceEquals(FocusedElement(), name) ? CommitNameAsync() : Task.CompletedTask;
         var save = ActionButton("Save", "PlaySave", async () =>
         {
             await CommitNameAsync();

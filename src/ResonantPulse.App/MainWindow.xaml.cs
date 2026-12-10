@@ -502,28 +502,42 @@ public sealed partial class MainWindow : Window
     /// <see cref="FlushStageNotesAsync"/>): a command that keeps them asks for that too.
     /// </summary>
     private Task SettleEditsAsync(CancellationToken cancel = default) =>
-        SettledSnapshot.SettleAsync(CommitFocusedFieldKeepingFocus, () => _tempoNudges.Settled, WaitForPendingEditsAsync, cancel);
+        SettledSnapshot.SettleAsync(CommitFocusedFieldKeepingFocusAsync, () => _tempoNudges.Settled, WaitForPendingEditsAsync, cancel);
 
     /// <summary>
     /// A copy of the project taken after <see cref="SettleEditsAsync"/>, with nothing awaited between the two. After a dialog there is
     /// no field to commit (nothing could be typed meanwhile): <paramref name="commitFocusedField"/> is then false.
     /// </summary>
     private Task<PulseDocument> SnapshotAfterEditsAsync(CancellationToken cancel = default, bool commitFocusedField = true) =>
-        SettledSnapshot.TakeAsync(commitFocusedField ? CommitFocusedFieldKeepingFocus : () => { }, () => _tempoNudges.Settled,
-            WaitForPendingEditsAsync, () => LocalWorkspace.Clone(_document), cancel);
+        SettledSnapshot.TakeAsync(commitFocusedField ? CommitFocusedFieldKeepingFocusAsync : () => Task.CompletedTask,
+            () => _tempoNudges.Settled, WaitForPendingEditsAsync, () => LocalWorkspace.Clone(_document), cancel);
 
     /// <summary>
     /// Commits the field that has the focus (a field commits when it loses the focus) and gives the focus straight back, so that a person
     /// who saves with Ctrl+S in the middle of typing goes on typing in the same place (a key typed with the focus on the navigation, Space
-    /// for one, would do something else). A field that the commit took off the page is not given the focus.
+    /// for one, would do something else). A field that the commit took off the page is not given the focus. False when no field had it.
     /// </summary>
-    private void CommitFocusedFieldKeepingFocus()
+    private bool CommitFocusedFieldKeepingFocus()
     {
-        if (_isClosed || FocusedElement() is not Control field || field is not (TextBox or ComboBox or Slider)) return;
+        if (_isClosed || FocusedElement() is not Control field || field is not (TextBox or ComboBox or Slider)) return false;
         CommitFocusedField();
         if (field.IsLoaded && field.IsEnabled && field.Visibility == Visibility.Visible &&
             FocusedElement() is not (TextBox or ComboBox or Slider))
             field.Focus(FocusState.Programmatic);
+        return true;
+    }
+
+    /// <summary>
+    /// <see cref="CommitFocusedFieldKeepingFocus"/>, then one turn of the dispatcher: focus events reach their handlers through it, so
+    /// the commit that the field starts when it loses the focus may not have begun yet, and the waits that follow would not see it. What
+    /// was already queued (those events) runs before this turn does.
+    /// </summary>
+    private async Task CommitFocusedFieldKeepingFocusAsync()
+    {
+        if (!CommitFocusedFieldKeepingFocus()) return;
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => turn.TrySetResult())) return;
+        await turn.Task;
     }
 
     private async Task CommitAsync(Action<PulseDocument> edit, bool affectsPlayback = true,
