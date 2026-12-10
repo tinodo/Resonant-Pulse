@@ -502,16 +502,28 @@ public sealed partial class MainWindow : Window
     /// <see cref="FlushStageNotesAsync"/>): a command that keeps them asks for that too.
     /// </summary>
     private Task SettleEditsAsync(CancellationToken cancel = default) =>
-        SettledSnapshot.SettleAsync(CommitFocusedFieldIfOpen, () => _tempoNudges.Settled, WaitForPendingEditsAsync, cancel);
+        SettledSnapshot.SettleAsync(CommitFocusedFieldKeepingFocus, () => _tempoNudges.Settled, WaitForPendingEditsAsync, cancel);
 
-    /// <summary>A copy of the project taken after <see cref="SettleEditsAsync"/>, with nothing awaited between the two.</summary>
-    private Task<PulseDocument> SnapshotAfterEditsAsync(CancellationToken cancel = default) =>
-        SettledSnapshot.TakeAsync(CommitFocusedFieldIfOpen, () => _tempoNudges.Settled, WaitForPendingEditsAsync,
-            () => LocalWorkspace.Clone(_document), cancel);
+    /// <summary>
+    /// A copy of the project taken after <see cref="SettleEditsAsync"/>, with nothing awaited between the two. After a dialog there is
+    /// no field to commit (nothing could be typed meanwhile): <paramref name="commitFocusedField"/> is then false.
+    /// </summary>
+    private Task<PulseDocument> SnapshotAfterEditsAsync(CancellationToken cancel = default, bool commitFocusedField = true) =>
+        SettledSnapshot.TakeAsync(commitFocusedField ? CommitFocusedFieldKeepingFocus : () => { }, () => _tempoNudges.Settled,
+            WaitForPendingEditsAsync, () => LocalWorkspace.Clone(_document), cancel);
 
-    private void CommitFocusedFieldIfOpen()
+    /// <summary>
+    /// Commits the field that has the focus (a field commits when it loses the focus) and gives the focus straight back, so that a person
+    /// who saves with Ctrl+S in the middle of typing goes on typing in the same place (a key typed with the focus on the navigation, Space
+    /// for one, would do something else). A field that the commit took off the page is not given the focus.
+    /// </summary>
+    private void CommitFocusedFieldKeepingFocus()
     {
-        if (!_isClosed) CommitFocusedField();
+        if (_isClosed || FocusedElement() is not Control field || field is not (TextBox or ComboBox or Slider)) return;
+        CommitFocusedField();
+        if (field.IsLoaded && field.IsEnabled && field.Visibility == Visibility.Visible &&
+            FocusedElement() is not (TextBox or ComboBox or Slider))
+            field.Focus(FocusState.Programmatic);
     }
 
     private async Task CommitAsync(Action<PulseDocument> edit, bool affectsPlayback = true,

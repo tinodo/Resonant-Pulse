@@ -315,7 +315,7 @@ public sealed partial class MainWindow
         if (path is null) return;
         write.Token.ThrowIfCancellationRequested();
         write.BeginWriting(path);
-        await DocumentStore.SaveAsync(path, await SnapshotAfterEditsAsync(write.Token), write.Token);
+        await DocumentStore.SaveAsync(path, await SnapshotAfterEditsAsync(write.Token, commitFocusedField: false), write.Token);
         ShowSavedNotice(write);
     }
 
@@ -427,14 +427,22 @@ public sealed partial class MainWindow
                 return;
         }
         if (!write.StillWanted) return;
+        var dialogOpenedUtc = DateTime.UtcNow;
         var path = await PickSavePathAsync(midi ? ".mid" : ".wav", Text.Get(midi ? "ExportMidi" : "ExportWave"));
         if (path is null) return;
         write.Token.ThrowIfCancellationRequested();
         // The dialog asked about the WAV only; the manifest that is written beside it is asked about here. A close that was refused
-        // meanwhile means the person was closing the window, so nothing is asked now.
-        if (!midi && WaveExport.ReplacesManifestUnasked(path) &&
-            (!write.StillWanted || !await ConfirmAsync(Text.Format("WaveManifestExists", Path.GetFileName(WaveExport.ManifestPath(path))), "ReplaceFile")))
-            return;
+        // meanwhile means the person was closing the window, so nothing is asked now. Declining costs nothing: the empty file that the
+        // dialog made for a new name does not stay behind.
+        if (!midi && WaveExport.ReplacesManifestUnasked(path))
+        {
+            if (!write.StillWanted ||
+                !await ConfirmAsync(Text.Format("WaveManifestExists", Path.GetFileName(WaveExport.ManifestPath(path))), "ReplaceFile"))
+            {
+                WaveExport.RemovePlaceholder(path, dialogOpenedUtc);
+                return;
+            }
+        }
         // The last thing to ask is answered: the person has chosen the file, so from here a refused close leaves the export alone (a WAV
         // is compiled after this point, a MIDI file is written at once).
         write.BeginWriting(path);

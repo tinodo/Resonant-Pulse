@@ -19,4 +19,20 @@ internal static class WaveExport
         var wave = new FileInfo(wavePath);
         return !wave.Exists || wave.Length == 0;
     }
+
+    /// <summary>
+    /// Removes the empty file that the save dialog made for a new name when the export does not go on (the question about the manifest
+    /// was declined), so that declining costs nothing. A file that was there before the dialog was opened at
+    /// <paramref name="dialogOpenedUtc"/>, or that holds anything, is left alone.
+    /// </summary>
+    internal static void RemovePlaceholder(string wavePath, DateTime dialogOpenedUtc)
+    {
+        try
+        {
+            var wave = new FileInfo(wavePath);
+            if (wave.Exists && wave.Length == 0 && wave.CreationTimeUtc >= dialogOpenedUtc) wave.Delete();
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 }

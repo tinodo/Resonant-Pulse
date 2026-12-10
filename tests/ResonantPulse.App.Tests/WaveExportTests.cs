@@ -35,4 +35,32 @@ public sealed class WaveExportTests
         }
         finally { Directory.Delete(folder, true); }
     }
+
+    [TestMethod]
+    public void DecliningRemovesOnlyTheEmptyFileTheDialogMade()
+    {
+        var folder = NewFolder();
+        try
+        {
+            var opened = DateTime.UtcNow.AddSeconds(-1);
+
+            var placeholder = Path.Combine(folder, "new.wav");
+            File.WriteAllBytes(placeholder, []);
+            WaveExport.RemovePlaceholder(placeholder, opened);
+            Assert.IsFalse(File.Exists(placeholder), "The empty file that the dialog made stayed behind.");
+
+            var older = Path.Combine(folder, "older.wav");
+            File.WriteAllBytes(older, []);
+            WaveExport.RemovePlaceholder(older, DateTime.UtcNow.AddHours(1));
+            Assert.IsTrue(File.Exists(older), "An empty file that was there before the dialog was opened was removed.");
+
+            var filled = Path.Combine(folder, "filled.wav");
+            File.WriteAllBytes(filled, [1]);
+            WaveExport.RemovePlaceholder(filled, opened);
+            Assert.IsTrue(File.Exists(filled), "A WAV that holds something was removed.");
+
+            WaveExport.RemovePlaceholder(Path.Combine(folder, "absent.wav"), opened);
+        }
+        finally { Directory.Delete(folder, true); }
+    }
 }
