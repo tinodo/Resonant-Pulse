@@ -23,7 +23,8 @@ exact SHA to succeed; an earlier green security scan is insufficient.
 Release versions are single-use: the workflow atomically creates a new tag at
 the tested SHA and rejects an existing tag. It never attaches tested binaries
 to a different pre-existing source tag. If publication fails after tag creation,
-inspect the failure and use a new preview version; do not silently move a tag.
+inspect the failure and use a new preview version, except in the one case described
+below; do not silently move a tag.
 Use a preview semantic version until the owner has accepted the product (hardware/accessibility
 acceptance, or his recorded decision to accept it with the gaps stated). Failed gates prevent release publication.
 Stable releases additionally require `PRODUCT_ACCEPTANCE_COMPLETED=true`,
@@ -34,6 +35,22 @@ Every ZIP
 contains build-info.json with its source SHA, version, architecture and CI run.
 Public Store update submission requires the same acceptance flag; generating
 an identity-correct candidate does not claim that acceptance or publish it.
+
+One failure after tag creation has a remedy, used once (release 1.0.1, 11 December
+2026): the verified builds passed, the workflow created the tag at the tested SHA,
+and then its publishing step failed with a GitHub `504 Gateway Timeout` and left no
+release. Only when the tag is at the tested SHA, no release exists for it and the
+artifacts of that run are intact, repeat only its release command by hand: download
+the run's `windows-x64` and `windows-arm64` artifacts, check each ZIP against its
+`.sha256` file and each `build-info.json` against the version, the commit and the
+run, then run `gh release create vX --verify-tag` with the same title, the two ZIPs
+and their checksum files as assets, and `docs/RELEASE-NOTES.md` as the notes. The
+release then names the person who ran the command as its author, not
+`github-actions`, and DELIVERY.md must say why. The package job did not run: run
+`package.yml` by hand for the version (see GitHub Package below), and verify the
+published release from a fresh download as for any release. The tag is never
+moved, deleted or created again. In every other case (a tag at another SHA, a
+release that exists but is wrong, artifacts that are gone) use a new version.
 
 Dependabot checks NuGet and GitHub Actions weekly. The repository's active
 `Automatic Copilot review` ruleset requests real reviews for main-targeting PRs,
@@ -98,7 +115,8 @@ package 1.1.0-preview.1. The library is the application's engine and is versione
   so a change that breaks the package breaks the pull request.
 - `release.yml` calls `package.yml` after it has published a release. `package.yml` can also be run by hand from main
   (`gh workflow run package.yml -R tinodo/Resonant-Pulse --ref main -f version=1.0.0`), for a release that was published before it
-  existed (1.0.0) or to repeat a push that failed. It refuses a version without a published GitHub release, a release whose pre-release
+  existed (1.0.0), to repeat a push that failed, or to make the package of a release whose own package job did not run (1.0.1).
+  It refuses a version without a published GitHub release, a release whose pre-release
   flag disagrees with the version, a commit that is not the release's or one of its descendants, a commit whose library or build
   settings differ from the release's, and a commit without a successful main-branch run of `ci.yml` and `codeql.yml`. The library check
   (`packaging/Assert-ReleaseCode.ps1`) compares every file under `src/ResonantPulse.Core` (its README and lock file apart), the
