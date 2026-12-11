@@ -11,9 +11,8 @@ internal static class Diagnostics
         Console.Error.WriteLine(entry);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
             // Local diagnostics only. Never uploaded automatically.
-            File.AppendAllText(LogPath, entry + Environment.NewLine);
+            LogFile.Append(LogPath, entry);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

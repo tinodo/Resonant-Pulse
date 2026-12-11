@@ -154,6 +154,71 @@ public sealed class LocalWorkspaceTests
     }
 
     [TestMethod]
+    public async Task LibraryFilesAreReadOnceWhileTheyStayAsTheyWereAndAgainWhenTheyChange()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ResonantPulse-AppTests-" + Guid.NewGuid().ToString("N"));
+        var workspace = new LocalWorkspace(root);
+        Directory.CreateDirectory(workspace.LibraryPath);
+        try
+        {
+            var kept = Path.Combine(workspace.LibraryPath, "kept.pulse");
+            var changed = Path.Combine(workspace.LibraryPath, "changed.pulse");
+            var broken = Path.Combine(workspace.LibraryPath, "broken.pulse");
+            await DocumentStore.SaveAsync(kept, new PulseDocument { Name = "Kept" });
+            await DocumentStore.SaveAsync(changed, new PulseDocument { Name = "Before" });
+            await File.WriteAllTextAsync(broken, "{ this is not valid JSON");
+
+            var first = await workspace.ListAsync();
+            Assert.AreEqual(3, workspace.LibraryParses);
+            var second = await workspace.ListAsync();
+            Assert.AreEqual(3, workspace.LibraryParses, "Files that were as they had been were read again.");
+            CollectionAssert.AreEqual(first.Items.Select(item => item.Name).ToArray(), second.Items.Select(item => item.Name).ToArray());
+            CollectionAssert.AreEqual(new[] { broken }, second.Failures.Select(failure => failure.Path).ToArray());
+            Assert.IsInstanceOfType<InvalidDataException>(second.Failures[0].Error);
+
+            await DocumentStore.SaveAsync(changed, new PulseDocument { Name = "After, and longer than before" });
+            File.SetLastWriteTimeUtc(changed, DateTime.UtcNow.AddMinutes(1));
+            var third = await workspace.ListAsync();
+            Assert.AreEqual(4, workspace.LibraryParses, "Only the file that changed was read again.");
+            CollectionAssert.AreEqual(new[] { "After, and longer than before", "Kept" }, third.Items.Select(item => item.Name).ToArray());
+
+            File.Delete(kept);
+            var fourth = await workspace.ListAsync();
+            Assert.AreEqual(4, workspace.LibraryParses);
+            CollectionAssert.AreEqual(new[] { "After, and longer than before" }, fourth.Items.Select(item => item.Name).ToArray());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    public async Task LibraryFilesReadSideBySideStillComeBackInTheOrderOfTheirNamesAndPaths()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ResonantPulse-AppTests-" + Guid.NewGuid().ToString("N"));
+        var workspace = new LocalWorkspace(root);
+        Directory.CreateDirectory(workspace.LibraryPath);
+        try
+        {
+            // The names are a permutation of 00 to 59 (37 and 60 have no common divisor), so the order of the files says nothing about
+            // the order of the names; every tenth file is not a project.
+            for (var index = 0; index < 60; index++)
+            {
+                var path = Path.Combine(workspace.LibraryPath, $"{index:D3}.pulse");
+                if (index % 10 == 3) await File.WriteAllTextAsync(path, "not a project");
+                else await DocumentStore.SaveAsync(path, new PulseDocument { Name = $"Song {index * 37 % 60:D2}" });
+            }
+
+            var result = await workspace.ListAsync();
+
+            var names = Enumerable.Range(0, 60).Where(index => index % 10 != 3).Select(index => $"Song {index * 37 % 60:D2}")
+                .Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+            CollectionAssert.AreEqual(names, result.Items.Select(item => item.Name).ToArray());
+            var failed = Enumerable.Range(0, 60).Where(index => index % 10 == 3).Select(index => Path.Combine(workspace.LibraryPath, $"{index:D3}.pulse")).ToArray();
+            CollectionAssert.AreEqual(failed, result.Failures.Select(failure => failure.Path).ToArray());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
     public async Task SavingToTheLibraryStopsWhenItsTokenIsCancelledAndNamesTheFileItWrites()
     {
         var root = Path.Combine(Path.GetTempPath(), "ResonantPulse-AppTests-" + Guid.NewGuid().ToString("N"));

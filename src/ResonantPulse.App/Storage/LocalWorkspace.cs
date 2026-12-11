@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using ResonantPulse.Core;
 
@@ -131,24 +132,69 @@ public sealed class LocalWorkspace
             // I/O and other enumeration failures are intentionally not swallowed.
             return new([], [], false);
         }
+        var scanned = paths.Take(LibraryScanLimit).ToArray();
+        // Several files are read side by side, and each is remembered while it keeps its size and write time, so showing the library
+        // again costs a look at each file instead of reading it again. The results are put back in the order of the paths, so nothing
+        // depends on which read ended first. Only app-owned files, no recursive scans or external attachment fetching.
+        var reads = new LibraryRead[scanned.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, scanned.Length), new ParallelOptions { MaxDegreeOfParallelism = ReadParallelism },
+            async (index, _) => { reads[index] = await ReadLibraryFileAsync(scanned[index]); });
         var result = new List<LibraryItem>();
         var failures = new List<LibraryReadFailure>();
-        // Only app-owned files, no recursive scans or external attachment fetching.
-        foreach (var path in paths.Take(LibraryScanLimit))
+        for (var index = 0; index < scanned.Length; index++)
         {
+            if (reads[index].Item is { } item) result.Add(item);
+            else failures.Add(new(scanned[index], reads[index].Failure!));
+        }
+        var shown = new HashSet<string>(scanned, StringComparer.Ordinal);
+        foreach (var known in _libraryReads.Keys)
+            if (!shown.Contains(known)) _libraryReads.TryRemove(known, out _);
+        return new(result.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToArray(),
+            failures.ToArray(), paths.Length > LibraryScanLimit);
+    }
+
+    private static readonly int ReadParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4);
+
+    /// <summary>What reading one library file gave: the project, or why it is not one. Valid while the file keeps its size and write time.</summary>
+    private sealed record LibraryRead(long Length, DateTime WrittenUtc, LibraryItem? Item, Exception? Failure);
+
+    private readonly ConcurrentDictionary<string, LibraryRead> _libraryReads = new(StringComparer.Ordinal);
+    private int _libraryParses;
+
+    /// <summary>How many library files were parsed rather than recognised from an earlier scan (for the tests).</summary>
+    internal int LibraryParses => Volatile.Read(ref _libraryParses);
+
+    private async Task<LibraryRead> ReadLibraryFileAsync(string path)
+    {
+        try
+        {
+            // Looked at before the file is read: a file written in between has another size or time next time, so it is read again,
+            // and what is remembered can never be older than what its key says.
+            var info = new FileInfo(path);
+            var length = info.Length;
+            var writtenUtc = info.LastWriteTimeUtc;
+            if (_libraryReads.TryGetValue(path, out var known) && known.Length == length && known.WrittenUtc == writtenUtc) return known;
+            Interlocked.Increment(ref _libraryParses);
+            LibraryRead read;
             try
             {
                 var document = await DocumentStore.LoadAsync(path);
-                result.Add(new(path, document.Name, File.GetLastWriteTime(path)));
+                read = new(length, writtenUtc, new(path, document.Name, info.LastWriteTime), null);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-                or InvalidDataException or JsonException or ArgumentException)
+            catch (Exception exception) when (exception is InvalidDataException or JsonException or ArgumentException)
             {
-                failures.Add(new(path, exception));
+                // A file that is not a project stays that way until it is written again.
+                read = new(length, writtenUtc, null, exception);
             }
+            _libraryReads[path] = read;
+            return read;
         }
-        return new(result.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToArray(),
-            failures.ToArray(), paths.Length > LibraryScanLimit);
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or InvalidDataException or JsonException or ArgumentException)
+        {
+            // A file that could not be opened may open a moment later (another program had it), so it is not remembered.
+            return new(0, default, null, exception);
+        }
     }
 
     public static PulseDocument Clone(PulseDocument document) =>

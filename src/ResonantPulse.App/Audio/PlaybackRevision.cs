@@ -57,8 +57,12 @@ public sealed class PlaybackRevision
     {
         Document = LocalWorkspace.Clone(source);
         var bars = LoopBars(Document);
-        Initial = ScheduleCompiler.Compile(Document, sampleRate, bars, true);
-        Body = ScheduleCompiler.Compile(Document, sampleRate, bars, false);
+        // The two plans do not depend on each other and compiling is the slow part of a Start, so they are made side by side. Waiting
+        // through Task.WhenAll rethrows the exception itself (an ArgumentException still explains itself), not an AggregateException.
+        var plans = Task.WhenAll(Task.Run(() => ScheduleCompiler.Compile(Document, sampleRate, bars, true)),
+            Task.Run(() => ScheduleCompiler.Compile(Document, sampleRate, bars, false))).GetAwaiter().GetResult();
+        Initial = plans[0];
+        Body = plans[1];
         if (Initial.TotalFrames <= 0 || Body.TotalFrames <= 0)
             throw new ArgumentException("The compiled rhythm has no duration.");
         Deadline = PlaybackDeadline.ResolveParts(Initial, Body, Document.Settings, IsFinite);
@@ -150,25 +154,43 @@ public sealed class PlaybackRevision
             native.Deadline.WithTimer(Deadline.Timer is { } timer ? convertFrame(timer) : null));
     }
 
-    private static int LoopBars(PulseDocument document)
+    private static int LoopBars(PulseDocument document) =>
+        TryLoopBars(document, out var bars) ? bars : throw new ArgumentException(Text.Get("CycleLimit"));
+
+    /// <summary>
+    /// False when the lanes, the beat unit and the gaps only come back together after more than 4096 bars: such a project cannot be looped,
+    /// so Start refuses it. The project must be valid already (<c>DocumentValidator.Validate</c>), which keeps every cycle above zero.
+    /// </summary>
+    internal static bool CanLoop(PulseDocument document) => TryLoopBars(document, out _);
+
+    /// <summary>Throws what Start would throw (the cycle limit) for a project that cannot be looped, so a command can refuse before it changes anything.</summary>
+    internal static void EnsureCanLoop(PulseDocument document)
     {
-        if (document.Program.Count > 0) return 16;
+        if (!CanLoop(document)) throw new ArgumentException(Text.Get("CycleLimit"));
+    }
+
+    private static bool TryLoopBars(PulseDocument document, out int bars)
+    {
+        bars = 16;
+        if (document.Program.Count > 0) return true;
         var bar = new Rational(4 * document.Settings.BeatsPerBar, document.Settings.BeatDenominator);
         BigInteger multiple = 1;
-        void Include(Rational cycle)
+        bool Include(Rational cycle)
         {
             var required = (cycle / bar).Numerator;
             multiple = multiple / BigInteger.GreatestCommonDivisor(multiple, required) * required;
-            if (multiple > 4096) throw new ArgumentException(Text.Get("CycleLimit"));
+            return multiple <= 4096;
         }
-        Include(Rational.FromDouble(document.Settings.BeatUnitQuarters));
-        foreach (var lane in document.Lanes) Include(Rational.FromDouble(lane.CycleQuarters));
+        if (!Include(Rational.FromDouble(document.Settings.BeatUnitQuarters))) return false;
+        foreach (var lane in document.Lanes)
+            if (!Include(Rational.FromDouble(lane.CycleQuarters))) return false;
         var gaps = document.Settings.AudibleBars + document.Settings.SilentBars;
-        if (gaps > 0) Include(bar * gaps);
+        if (gaps > 0 && !Include(bar * gaps)) return false;
         // A complete supercycle prevents a 3-quarter lane being restarted at
         // an arbitrary 16-bar seam. Deterministic realization repeats per loop.
         var count = (int)multiple;
-        return count * Math.Max(1, (16 + count - 1) / count);
+        bars = count * Math.Max(1, (16 + count - 1) / count);
+        return true;
     }
 }
 
