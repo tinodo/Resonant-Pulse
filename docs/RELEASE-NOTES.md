@@ -1,4 +1,4 @@
-# Resonant Pulse 1.0.0
+# Resonant Pulse 1.0.1
 
 Resonant Pulse is a native Windows metronome and rhythm workstation (WinUI 3, .NET 10) for focused practice. It works on your own
 computer: no account, no microphone, no network and no telemetry. It is free and open source (MIT).
@@ -22,33 +22,33 @@ computer: no account, no microphone, no network and no telemetry. It is free and
 
 Everything stays on your computer. Projects are ordinary files that you can save, open and share.
 
-## What's new since preview.12
+## What's new since 1.0.0
 
-Five changes since preview.12, the last published preview.
+1.0.1 repairs what a code review of 1.0.0 found. It adds no feature.
 
-- **Studio shows the metronome.** In preview.12 the page that edits the rhythm showed nothing of the metronome, so you could not see
-  the beat while you built a lane or a step. Studio now has a strip pinned above its page, in view while you scroll: the tempo and the
-  time signature, a light for each beat of the bar (the beat that sounds is a filled disc; the first beat of the bar, and of each
-  additive group, is larger) and, while it plays, *Count-in* or the step that plays ("Step 2 of 4: Faster", on one line). Nothing is
-  lit, and no step is named, while nothing plays or in a silent bar of a project that hides its phase cues in gaps (on by default).
-  A bar of 13 or more beats gets small lights, so that even 64 beats take only a few rows. It follows the time signature of the step
-  that plays and wraps under the tempo in a narrow window. A screen reader reads it on demand ("120 BPM, beat 2 of 4").
-- **A program can repeat until you press Stop.** In preview.12 a program ended after its last step. The practice program in Studio now
-  has a switch, *Repeat the program*, above its steps. Off (the default, and how every project and file before this release behaves)
-  the program stops after its last step. On, it starts again from its first step and plays until you press Stop: the count-in is played
-  once, a limit of the Timer panel counts through the passes, and the bars keep counting. Train says so under the steps. The switch is
-  saved with the project and Undo takes it back; removing the last step turns it off. An export is still one pass of the program. A
-  program cannot stay on its last step: with the switch on it starts over from its first. Tempo and time signature changes are still
-  heard from the next Start.
-- **Studio says what it is for.** Studio now has two lines under its title: the first says what the page is for, the second how it
-  works (your project is kept as you edit it, a copy as a file is **Save project** in the Library, and to hear a change you press
-  Stop, then Start). Settings, the one page that had no such line, has one now too. All of it is in the five languages.
-- **Repair: Train brings the command that takes over into view.** After *Start check* the keyboard focus moves on to *Hit*, and after
-  *Finish and show result* to *Export result (CSV)*; the page is now asked to bring that command into view. In preview.12 the notice
-  that *Start check* opens could leave *Hit* below the part of the page that was shown.
-- **Repair: when a notice opens, the page follows the control that has the keyboard focus.** A notice such as *Saved* takes room from
-  the foot of the page for about six seconds, and a control at the foot that had the focus could end up out of view. The page now keeps
-  it in view. Only a notice that opens is handled.
+- **Exported MIDI files no longer carry your setlist.** A MIDI file keeps the settings of the project as text, so that you can see where
+  it came from. In 1.0.0 that text held the whole project, including every song of the setlist and its notes, which would travel with a
+  file that you share. It now holds the project without its setlist, and the question before the export says so.
+- **Save and export include what you just typed.** A value that you type in a field is applied when the field loses the keyboard focus,
+  and a tempo is stepped a moment later. Save, Save to library and every export (WAV, MIDI, separate tracks) now wait for both, and for
+  the edits that are queued, before they copy the project. Ctrl+S inside the Project panel saves the name typed there, and the focus
+  goes back to the field that you were typing in.
+- **A rhythm that cannot be looped is refused when you make the change.** When the layers and the silent bars only line up again after
+  more than 4096 bars, the rhythm cannot loop, and Start refused it with an error. The change is now refused as you make it, with the
+  same explanation, and the next song of a setlist is checked before the song that plays is stopped. A project that is over the limit
+  already (opened from a file) stays editable, so that it can be repaired.
+- **Exporting a WAV asks before it replaces its manifest.** A WAV is written together with `name.wav.manifest.json`, the file that records
+  how it was made. The save dialog only asks about the WAV, so the page now asks before it replaces a manifest that the dialog did not
+  ask about. Declining removes the empty file that the dialog made for a new name.
+- **The volume slider follows the lock, and a drag is one step of Undo.** While the project is locked (Stage, *Lock editing*) the volume
+  slider in the audio options is off. It used to change what you heard and then be refused, so the volume came back at the next Undo,
+  Open or song. A drag of the slider is now one step of Undo, one check and one write instead of one for each tick, so one drag can no
+  longer push the whole Undo history (64 steps) out.
+- **Less work, and a log that stays small.** Start compiles the two plans of a rhythm side by side. A rename, a song note, the order of
+  the setlist and the volume are checked without compiling the rhythm again. The section that a position falls in is found by a binary
+  search. A large library is read several files at a time, an unchanged file is not read again the second time, and Search waits for a
+  pause once the library holds 50 projects. The log file (`app.log`) moves aside as `app.log.1` at 1 MiB, so it cannot grow without end.
+  Apart from the second look at a library, which a unit test counts, the gain was not timed again after the change.
 
 ## Install and requirements
 
@@ -63,8 +63,11 @@ Five changes since preview.12, the last published preview.
 ## Known limits
 
 - **Sound and timing were not measured on other hardware.** No hosted runner has an audio output, and the automatic checks play at an
-  inaudible volume. The release has been listened to on the owner's PC; no listening or timing test was made on other hardware, and
-  nothing here is a claim of microsecond timing.
+  inaudible volume. 1.0.0 was listened to on the owner's PC; 1.0.1 changes no sound and was not listened to again. No listening or
+  timing test was made on other hardware, and nothing here is a claim of microsecond timing.
+- **Not tried by hand:** typing a value and then pressing Save or Ctrl+S, the volume slider (one drag, one step of Undo) and its lock, and
+  the question about a manifest, with Cancel, in the real Windows save dialog. Unit tests cover their parts, and the automatic first-use
+  check on a hosted runner shows that the commands still work, but no test drives the window through those steps.
 - **Not tried:** Narrator, the Contrast themes, Windows text sizes above 100%, ARM64 hardware, and an install of the Store package on a
   clean Windows.
 - **Translations:** the Dutch, German, French and Spanish texts have not been read by a native speaker.
@@ -73,7 +76,9 @@ Five changes since preview.12, the last published preview.
 - **Known and not fixed:** after *Save to library* the list above the button gets a row, which can push the button out of view in a
   narrow window, and the page does not follow it. Studio has no Help panel of its own and no button that stops and starts for you.
 
-The notes of the earlier previews, with their known issues, are in
+The notes of 1.0.0 are in
+[docs/RELEASE-NOTES-1.0.0.md](https://github.com/tinodo/Resonant-Pulse/blob/main/docs/RELEASE-NOTES-1.0.0.md), and those of the earlier previews, with
+their known issues, in
 [docs/RELEASE-NOTES-previews.md](https://github.com/tinodo/Resonant-Pulse/blob/main/docs/RELEASE-NOTES-previews.md). What is built and
 what is not is in [docs/CAPABILITIES.md](https://github.com/tinodo/Resonant-Pulse/blob/main/docs/CAPABILITIES.md), the evidence is in
 [docs/DELIVERY.md](https://github.com/tinodo/Resonant-Pulse/blob/main/docs/DELIVERY.md), and the privacy policy is

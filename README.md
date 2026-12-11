@@ -7,10 +7,10 @@ with the cyan/magenta instrument aesthetic of Resonant. Website: <https://tinodo
 
 <a href="https://apps.microsoft.com/detail/9nrfh2c8x2ql"><picture><source media="(prefers-color-scheme: dark)" srcset="site/assets/microsoft-store-badge-for-dark-bg.svg"><img src="site/assets/microsoft-store-badge-for-light-bg.svg" alt="Get Resonant Pulse from Microsoft Store" width="200"></picture></a>
 
-**Version 1.0.0.** Play, Studio, Train, Stage, Library and Settings are built and in use. The full reviewed design is a longer-term
+**Version 1.0.1.** Play, Studio, Train, Stage, Library and Settings are built and in use. The full reviewed design is a longer-term
 target, and not every part of it is built: [capabilities and limits](docs/CAPABILITIES.md), [delivery evidence](docs/DELIVERY.md),
 [architecture](docs/ARCHITECTURE.md) and [release operations](docs/RELEASING.md) say which, and the
-[release notes](docs/RELEASE-NOTES.md) say what is in 1.0.0 and what was not tried.
+[release notes](docs/RELEASE-NOTES.md) say what is in 1.0.1 and what was not tried.
 
 ![Resonant Pulse playing: the tempo dial with the scrolling tape of upcoming clicks, TAP, the time signature and the strength of every beat](packaging/store-assets/screenshots/en-US/01-play.png)
 
