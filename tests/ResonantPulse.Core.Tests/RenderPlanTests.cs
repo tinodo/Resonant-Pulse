@@ -93,6 +93,41 @@ public sealed class RenderPlanTests
     }
 
     [TestMethod]
+    public void PositionAtFrame_ManySectionsWithRepeatsAndRamps_FindsTheSectionAScanOfTheBoundariesFinds()
+    {
+        string[] ramps = ["Constant", "LinearTime", "LinearBeat"];
+        var d = Check.Document(); d.Settings.CountInBars = 2;
+        d.Program = Enumerable.Range(0, 40).Select(i => new ProgramStep
+        {
+            Name = "S" + i, Bars = 1 + i % 4, Repeats = 1 + i % 3, StartTempo = 60 + i * 3, EndTempo = i % 3 == 0 ? 60 + i * 3 : 90 + i,
+            Ramp = ramps[i % 3], BeatsPerBar = 2 + i % 5, BeatDenominator = i % 2 == 0 ? 4 : 8
+        }).ToList();
+        var plan = Check.Plan(d, 1, 8000, true);
+        var sections = plan.SectionBoundaries;
+        Assert.AreEqual(1 + d.Program.Sum(step => step.Repeats), sections.Count, "Every repeat is a section of its own, and so is the count-in.");
+        var frames = new SortedSet<long> { 0, plan.TotalFrames };
+        foreach (var s in sections)
+            foreach (var f in new[] { s.StartFrame - 1, s.StartFrame, s.StartFrame + 1, s.EndFrame - 1, s.EndFrame, s.EndFrame + 1, (s.StartFrame + s.EndFrame) / 2 })
+                if (f >= 0 && f <= plan.TotalFrames) frames.Add(f);
+        for (long f = 0; f <= plan.TotalFrames; f += 997) frames.Add(f);
+        foreach (long frame in frames)
+        {
+            int index = 0, completed = 0;
+            while (index < sections.Count - 1 && frame >= sections[index].EndFrame)
+            {
+                if (sections[index].StepIndex >= 0) completed += sections[index].Bars;
+                index++;
+            }
+            var expected = sections[index];
+            var at = plan.PositionAtFrame(frame);
+            Assert.AreEqual(expected.StepIndex, at.ProgramStepIndex, $"step at frame {frame}");
+            Assert.AreEqual(expected.RepeatIndex, at.RepeatIndex, $"repeat at frame {frame}");
+            Assert.AreEqual(expected.StepIndex < 0, at.IsCountIn, $"count-in at frame {frame}");
+            Assert.AreEqual(expected.StepIndex < 0 ? -expected.Bars : completed, at.BarIndex - at.SectionBarIndex, $"bars before frame {frame}");
+        }
+    }
+
+    [TestMethod]
     public void PositionAtFrame_BlindGapsAndLaneMute_HaveDifferentSilenceFacts()
     {
         var d = Check.LaneDocument(); d.Lanes[0].Muted = true; d.Settings.BlindGaps = true;

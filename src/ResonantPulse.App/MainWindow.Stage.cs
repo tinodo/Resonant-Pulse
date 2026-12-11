@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using ResonantPulse.App.Audio;
 using ResonantPulse.App.Controls;
 using ResonantPulse.App.Localization;
 using ResonantPulse.App.Storage;
@@ -244,6 +245,7 @@ public sealed partial class MainWindow
                 var accepted = await RunStageOperationAsync(() =>
                 {
                     _isLocked = requested;
+                    RefreshVolumeLock();
                     RefreshStageSelection();
                     return Task.CompletedTask;
                 }, requiresUnlocked: false);
@@ -476,6 +478,8 @@ public sealed partial class MainWindow
                 var selectedIndex = GetArmedSongIndex(_document);
                 var next = LocalWorkspace.Clone(_document.Setlist[selectedIndex].Document);
                 await ValidateAsync(next);
+                // A song that cannot be looped is refused before anything changes, so the song that plays now keeps playing.
+                PlaybackRevision.EnsureCanLoop(next);
                 if (intent != _transportIntent || _isClosed) return;
                 next.Settings.CountInBars = Math.Max(1, next.Settings.CountInBars);
                 next.Setlist = LocalWorkspace.Clone(_document).Setlist;

@@ -213,12 +213,23 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(MasterGain, narrow ? 0 : 1);
             Grid.SetRow(MasterGain, narrow ? 1 : 0);
         };
-        MasterGain.ValueChanged += (_, args) =>
+        // The volume is heard at once. The project takes it once per gesture (a drag, a held arrow key), not on every tick of it: a drag
+        // is one step of Undo, one validation and one write, and cannot push the earlier steps of Undo out of the history.
+        var gainGesture = new GestureCommit();
+        async Task CommitGainAsync()
         {
+            var wanted = (float)MasterGain.Value;
+            await GuardAsync(() => CommitAsync(doc => doc.Settings.MasterGain = wanted, false,
+                editorChange: EditorChangeKind.MasterGainOnly, coalesceKey: "MasterGain"));
+        }
+        WireGesture(MasterGain, gainGesture, CommitGainAsync);
+        MasterGain.ValueChanged += async (_, args) =>
+        {
+            // The volume is part of the project, so the lock holds it (the slider is off while the project is locked): a value that
+            // reached the slider anyway is put back, rather than heard and then lost.
+            if (_isLocked && !_isSynchronizingGain) { SynchronizeGain(); return; }
             _transport.Gain = (float)args.NewValue;
-            if (_isReady && !_isSynchronizingGain)
-                _ = GuardAsync(() => CommitAsync(doc => doc.Settings.MasterGain = (float)args.NewValue,
-                    false, editorChange: EditorChangeKind.MasterGainOnly));
+            if (_isReady && !_isSynchronizingGain && gainGesture.Changed()) await CommitGainAsync();
         };
         Root.KeyDown += OnKeyDown;
         // A key or a press of the pointer is the person acting, whichever control handles it: from then on the focus is theirs.
@@ -484,6 +495,51 @@ public sealed partial class MainWindow : Window
         _edits.Release();
     }
 
+    /// <summary>
+    /// Returns once everything the person has done has landed in the project: the field that still has the focus is committed (a field
+    /// commits when it loses the focus), the tempo being stepped has arrived and every queued edit has been applied. A Save or an export
+    /// copies the project only after this (<see cref="SettledSnapshot"/>). The notes being typed are not part of it (see
+    /// <see cref="FlushStageNotesAsync"/>): a command that keeps them asks for that too.
+    /// </summary>
+    private Task SettleEditsAsync(CancellationToken cancel = default) =>
+        SettledSnapshot.SettleAsync(CommitFocusedFieldKeepingFocusAsync, () => _tempoNudges.Settled, WaitForPendingEditsAsync, cancel);
+
+    /// <summary>
+    /// A copy of the project taken after <see cref="SettleEditsAsync"/>, with nothing awaited between the two. After a dialog there is
+    /// no field to commit (nothing could be typed meanwhile): <paramref name="commitFocusedField"/> is then false.
+    /// </summary>
+    private Task<PulseDocument> SnapshotAfterEditsAsync(CancellationToken cancel = default, bool commitFocusedField = true) =>
+        SettledSnapshot.TakeAsync(commitFocusedField ? CommitFocusedFieldKeepingFocusAsync : () => Task.CompletedTask,
+            () => _tempoNudges.Settled, WaitForPendingEditsAsync, () => LocalWorkspace.Clone(_document), cancel);
+
+    /// <summary>
+    /// Commits the field that has the focus (a field commits when it loses the focus) and gives the focus straight back, so that a person
+    /// who saves with Ctrl+S in the middle of typing goes on typing in the same place (a key typed with the focus on the navigation, Space
+    /// for one, would do something else). A field that the commit took off the page is not given the focus. False when no field had it.
+    /// </summary>
+    private bool CommitFocusedFieldKeepingFocus()
+    {
+        if (_isClosed || FocusedElement() is not Control field || field is not (TextBox or ComboBox or Slider)) return false;
+        CommitFocusedField();
+        if (field.IsLoaded && field.IsEnabled && field.Visibility == Visibility.Visible &&
+            FocusedElement() is not (TextBox or ComboBox or Slider))
+            field.Focus(FocusState.Programmatic);
+        return true;
+    }
+
+    /// <summary>
+    /// <see cref="CommitFocusedFieldKeepingFocus"/>, then one turn of the dispatcher: focus events reach their handlers through it, so
+    /// the commit that the field starts when it loses the focus may not have begun yet, and the waits that follow would not see it. What
+    /// was already queued (those events) runs before this turn does.
+    /// </summary>
+    private async Task CommitFocusedFieldKeepingFocusAsync()
+    {
+        if (!CommitFocusedFieldKeepingFocus()) return;
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => turn.TrySetResult())) return;
+        await turn.Task;
+    }
+
     private async Task CommitAsync(Action<PulseDocument> edit, bool affectsPlayback = true,
         int? expectedRevision = null, EditorChangeKind editorChange = EditorChangeKind.Document, string? coalesceKey = null,
         Action? onPublished = null, Func<bool>? stillWanted = null, CancellationToken cancel = default)
@@ -502,7 +558,12 @@ public sealed partial class MainWindow : Window
             Task? hold = null;
             HoldEditForUiTest(ref hold);
             if (hold is not null) await hold;
-            await ValidateAsync(revised);
+            await ValidateAsync(revised, compile: affectsPlayback);
+            // Start refuses a project whose lanes and gaps only come back together after more than 4096 bars. That is said when the
+            // edit that causes it is made, not at the next Start. A project that is over the limit already (it was opened from a file)
+            // stays editable, so that it can be repaired.
+            if (affectsPlayback && !PlaybackRevision.CanLoop(revised) && PlaybackRevision.CanLoop(_document))
+                throw new ArgumentException(Text.Get("CycleLimit"));
             // Live-eligible edits follow the running transport (sound at the next quantum, tempo/meter/feel at the
             // next pulse). This happens before the document is replaced so a failed update changes nothing.
             var live = LiveEditOutcome.NotPlaying;
@@ -587,8 +648,17 @@ public sealed partial class MainWindow : Window
         foreach (var item in recent) _undo.Push(item);
     }
 
-    private static Task ValidateAsync(PulseDocument document) =>
-        Task.Run(() => { _ = ScheduleCompiler.Compile(document, 48000, 1, false); });
+    /// <summary>
+    /// Checks a project off the UI thread the way playback will meet it. A change that does not concern the sound (a rename, the notes,
+    /// the order of the setlist, the volume) cannot spoil a project that played, so it is checked for being a valid project and is not
+    /// compiled again.
+    /// </summary>
+    private static Task ValidateAsync(PulseDocument document, bool compile = true) =>
+        Task.Run(() =>
+        {
+            if (compile) _ = ScheduleCompiler.Compile(document, 48000, 1, false);
+            else DocumentValidator.Validate(document);
+        });
 
     private async Task UndoAsync(bool redo, int? expectedRevision = null)
     {
@@ -737,6 +807,17 @@ public sealed partial class MainWindow : Window
         MasterGain.Header = Text.Get("Volume");
         MasterGain.MinHeight = 44;
         AutomationProperties.SetName(Navigation, Text.Get("Destinations"));
+        RefreshVolumeLock();
+    }
+
+    /// <summary>
+    /// The volume is part of the project, so the lock holds it: the slider is off while the project is locked, and its tooltip says why
+    /// (a volume that was heard but could not be kept would jump back at the next Undo, Open or song).
+    /// </summary>
+    private void RefreshVolumeLock()
+    {
+        MasterGain.IsEnabled = !_isLocked;
+        ToolTipService.SetToolTip(MasterGain, _isLocked ? Text.Get("Locked") : null);
     }
 
     private static void LabelButton(ButtonBase button, string key, string? glyph = null)

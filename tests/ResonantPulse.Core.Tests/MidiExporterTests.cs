@@ -101,6 +101,28 @@ public sealed class MidiExporterTests
     }
 
     [TestMethod]
+    public async Task Export_SourceMetadata_LeavesOutTheSetlistAndItsNotes()
+    {
+        using var temp = new TempDirectory(); string path = temp.File("shared.mid");
+        var d = Check.Document(); d.Name = "Practice";
+        d.Setlist = [new() { Name = "Secret song title", Notes = "private gig note: call the promoter", Document = Check.Document() }];
+        await MidiExporter.ExportAsync(path, d, 1);
+        byte[] bytes = await File.ReadAllBytesAsync(path);
+        string everything = Encoding.UTF8.GetString(bytes);
+        Assert.IsFalse(everything.Contains("Secret song title", StringComparison.Ordinal));
+        Assert.IsFalse(everything.Contains("private gig note", StringComparison.Ordinal));
+        string source = MidiReader.Read(bytes).Events.Where(e => e.Status == 0xff && e.MetaType == 1)
+            .Select(e => Encoding.UTF8.GetString(e.Data)).Single(s => s.Contains("source=", StringComparison.Ordinal));
+        using var json = JsonDocument.Parse(source[(source.IndexOf("source=", StringComparison.Ordinal) + 7)..]);
+        Assert.AreEqual(0, json.RootElement.GetProperty("Setlist").GetArrayLength());
+        Assert.AreEqual("Practice", json.RootElement.GetProperty("Name").GetString());
+        // Leaving the setlist out of the file does not touch the project that was exported.
+        Assert.AreEqual(1, d.Setlist.Count);
+        Assert.IsTrue(MidiExporter.Preflight(d, 1).Notices.Any(n => n.Contains("setlist", StringComparison.Ordinal)));
+        temp.NoTemps();
+    }
+
+    [TestMethod]
     public void Preflight_RampsTempoAndTimingError_RejectsUnsupportedSubset()
     {
         foreach (string ramp in new[] { "LinearTime", "LinearBeat" })

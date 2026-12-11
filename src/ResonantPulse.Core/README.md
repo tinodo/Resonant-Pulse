@@ -220,7 +220,7 @@ range >28 bits, and >1 ms cumulative tempo-field rounding bound are explicitly
 rejected. Per-onset PPQ quantization error is zero for accepted files; the report
 bounds accumulated tempo-field error against ideal musical time, not rounded
 audio frames or hardware timing. Global meter cannot express lane polymeter or
-additive grouping; original source JSON remains in MIDI text metadata.
+additive grouping; the project's own source JSON (its settings, lanes and program, but not its setlist or the song notes, which belong to other songs) remains in MIDI text metadata.
 Per-lane channel pan/velocity and General MIDI timbres are portable approximations
 disclosed by `Preflight.Notices`, not a claim to recreate the PCM sound.
 

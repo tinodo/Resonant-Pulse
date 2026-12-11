@@ -39,8 +39,9 @@ public static class MidiExporter
             events.Add(new(tick, priority, serial++, payload.ToArray()));
         }
         Meta(0, 0, 3, Encoding.UTF8.GetBytes(document.Name));
+        // The file is shared with other software, so the setlist (other songs and their private notes) is not written into it.
         Meta(0, 0, 1, Encoding.UTF8.GetBytes("ResonantPulse schema1; seeded audible realization; GM sounds approximate; source=" +
-            JsonSerializer.Serialize(document, DocumentStore.JsonOptions)));
+            JsonSerializer.Serialize(document with { Setlist = [] }, DocumentStore.JsonOptions)));
         Meta(0, 0, 1, Encoding.UTF8.GetBytes($"PPQ={ppq}; exact onset tick coordinates; maximum tempo-rounding error bound={report.MaximumTimingErrorSeconds:R}s; continuous ramps not approximated."));
         foreach (var section in plan.Sections)
         {
@@ -106,6 +107,7 @@ public static class MidiExporter
         {
             "Exports the finite seeded audible realization, including count-in and gaps; rules remain in source metadata.",
             "Global conductor meter only; additive groups, lane polymeter, selected BPM unit and sound names remain in source metadata.",
+            "Source metadata holds this project's settings, lanes and sections as text; the setlist and its notes are not written into the file.",
             "General MIDI timbres approximate synthesized Core sounds. Pan and velocity use MIDI's 7-bit resolution; audio gain is not acoustically equivalent.",
             "Note gates are at most 1/32 quarter (at least one tick), clipped at the next same-voice attack; MIDI instruments do not reproduce PCM envelopes.",
             "Continuous nonconstant ramps are not approximated. Use WAV/project export for those programs."

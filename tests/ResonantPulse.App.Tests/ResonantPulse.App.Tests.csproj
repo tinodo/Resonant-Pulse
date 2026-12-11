@@ -49,6 +49,9 @@
     <Compile Include="../../src/ResonantPulse.App/InitialFocus.cs" Link="App/InitialFocus.cs" />
     <Compile Include="../../src/ResonantPulse.App/FileWrites.cs" Link="App/FileWrites.cs" />
     <Compile Include="../../src/ResonantPulse.App/SavingNotice.cs" Link="App/SavingNotice.cs" />
+    <Compile Include="../../src/ResonantPulse.App/SettledSnapshot.cs" Link="App/SettledSnapshot.cs" />
+    <Compile Include="../../src/ResonantPulse.App/WaveExport.cs" Link="App/WaveExport.cs" />
+    <Compile Include="../../src/ResonantPulse.App/LogFile.cs" Link="App/LogFile.cs" />
     <Compile Include="../../src/ResonantPulse.App/TempoCurveState.cs" Link="App/TempoCurveState.cs" />
     <Compile Include="../../src/ResonantPulse.App/TrainProgramView.cs" Link="App/TrainProgramView.cs" />
     <Compile Include="../../src/ResonantPulse.App/LiveMetronome.cs" Link="App/LiveMetronome.cs" />
